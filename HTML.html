@@ -1,0 +1,238 @@
+﻿<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>HTML 刮刮樂 範例</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", sans-serif; display:flex; align-items:center; justify-content:center; height:100vh; margin:0; background:#f3f4f6; }
+  .card { width:320px; max-width:90vw; background:#fff; border-radius:12px; box-shadow:0 6px 18px rgba(0,0,0,0.12); overflow:hidden; position:relative; }
+  .prize { padding:20px; text-align:center; min-height:180px; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:8px; }
+  .prize h2 { margin:0; font-size:20px; }
+  .prize p { margin:0; color:#555; }
+  /* Canvas 放在 prize 上方，使用絕對定位遮蓋 */
+  canvas.scratch { position:absolute; inset:0; display:block; width:100%; height:100%; border-radius:12px; touch-action:none; }
+  .controls { display:flex; gap:8px; padding:12px; justify-content:space-between; align-items:center; }
+  .progress { font-size:13px; color:#333; }
+  button { background:#2563eb; color:white; border:0; padding:8px 12px; border-radius:8px; cursor:pointer; }
+  button.secondary { background:#e5e7eb; color:#111; }
+</style>
+</head>
+<body>
+
+<div class="card" id="card">
+  <div class="prize" id="prize">
+    <!-- 可放文字、圖片或任意 HTML -->
+    <h2>你中了！10% 折扣券 🎉</h2>
+    <p>折扣碼：LUCKY10</p>
+  </div>
+
+  <!-- Canvas 覆蓋在 .prize 上方，使用 JS 初始化大小 -->
+  <canvas class="scratch" id="scratch"></canvas>
+
+  <div class="controls">
+    <div class="progress" id="progress">已刮開：0%</div>
+    <div style="display:flex;gap:8px">
+      <button id="revealBtn">直接揭曉</button>
+      <button class="secondary" id="resetBtn">重置</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const canvas = document.getElementById('scratch');
+  const prizeEl = document.getElementById('prize');
+  const progressEl = document.getElementById('progress');
+  const revealBtn = document.getElementById('revealBtn');
+  const resetBtn = document.getElementById('resetBtn');
+  const card = document.getElementById('card');
+
+  let ctx;
+  let isDrawing = false;
+  let last = { x:0, y:0 };
+  const brushRadius = 22; // 刮痕寬度
+  const revealThreshold = 50; // 百分比阈值 (50%)
+  let revealed = false;
+
+  function fitCanvasToElement() {
+    // 設定 canvas 寬高以支援高 DPI
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(rect.width * dpr);
+    canvas.height = Math.round(rect.height * dpr);
+    canvas.style.width = rect.width + 'px';
+    canvas.style.height = rect.height + 'px';
+    // 重設 context 屬性
+    ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+    // 初始化遮罩：灰色銀刮層，可改成圖案或漸層
+    drawOverlay();
+  }
+
+  function drawOverlay() {
+    // 以線性漸層示範，也可以用 pattern 或 image
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    ctx.clearRect(0,0,w,h);
+    // 底色
+    ctx.fillStyle = '#BDBDBD';
+    ctx.fillRect(0,0,w,h);
+    // 加上一些斜紋裝飾
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    ctx.translate(0,0);
+    ctx.fillStyle = '#9e9e9e';
+    for (let i=-w; i<w*2; i += 30) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i+15, 0);
+      ctx.lineTo(i+15, h);
+      ctx.lineTo(i, h);
+      ctx.closePath();
+      ctx.fill();
+      ctx.translate(0,0);
+    }
+    ctx.restore();
+    // 可以在上方寫提示文字（可移除）
+    ctx.fillStyle = '#666';
+    ctx.font = '14px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('刮開看答案', w/2, 24);
+    // Important: 設定合成模式為 destination-out（擦除效果）
+    ctx.globalCompositeOperation = 'destination-out';
+  }
+
+  function getPointerPos(e) {
+    const rect = canvas.getBoundingClientRect();
+    if (e.touches && e.touches.length) {
+      const t = e.touches[0];
+      return { x: t.clientX - rect.left, y: t.clientY - rect.top };
+    } else {
+      return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    }
+  }
+
+  function startDraw(e) {
+    if (revealed) return;
+    isDrawing = true;
+    last = getPointerPos(e);
+    drawDot(last.x, last.y);
+    e.preventDefault();
+  }
+
+  function drawDot(x,y) {
+    ctx.beginPath();
+    ctx.arc(x, y, brushRadius, 0, Math.PI*2);
+    ctx.fill();
+  }
+
+  function moveDraw(e) {
+    if (!isDrawing || revealed) return;
+    const p = getPointerPos(e);
+    // 畫線（圓筆刷）
+    const dist = Math.hypot(p.x - last.x, p.y - last.y);
+    const steps = Math.ceil(dist / (brushRadius * 0.5));
+    for (let i=0;i<steps;i++){
+      const t = i/steps;
+      const ix = last.x + (p.x - last.x) * t;
+      const iy = last.y + (p.y - last.y) * t;
+      drawDot(ix, iy);
+    }
+    last = p;
+    e.preventDefault();
+  }
+
+  function endDraw(e) {
+    if (!isDrawing) return;
+    isDrawing = false;
+    // 每次手指/滑鼠抬起時檢查刮開比例
+    updateProgress();
+  }
+
+  function updateProgress() {
+    // 取樣計算透明像素比例（被擦掉的部分）
+    // 注意：canvas 寬高已根據 devicePixelRatio 調整，取 data 時要照實際 pixel 向量讀取
+    const w = canvas.width;
+    const h = canvas.height;
+    try {
+      const data = ctx.getImageData(0,0, w / (window.devicePixelRatio||1), h / (window.devicePixelRatio||1)).data;
+      // data 每 4 個為一像素 RGBA
+      let total = data.length / 4;
+      let transparent = 0;
+      for (let i=0;i<data.length;i+=4){
+        if (data[i+3] === 0) transparent++;
+      }
+      const percent = Math.round((transparent / total) * 100);
+      progressEl.textContent = `已刮開：${percent}%`;
+      if (percent >= revealThreshold && !revealed) {
+        revealed = true;
+        onRevealed();
+      }
+    } catch (err) {
+      // 在某些瀏覽器取樣會有安全限制或性能問題
+      console.error('取得像素資料失敗：', err);
+    }
+  }
+
+  function onRevealed() {
+    // 例如淡出遮罩或直接移除 canvas
+    canvas.style.transition = 'opacity 600ms ease';
+    canvas.style.opacity = '0';
+    setTimeout(()=> {
+      if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
+    }, 650);
+    progressEl.textContent = `已揭曉 🎉`;
+    // 這裡可以放你要在揭曉時執行的行為（例如發送分析、顯示動畫等）
+    // console.log('揭曉！');
+  }
+
+  function reset() {
+    revealed = false;
+    // 若 canvas 被移除，要重新建立
+    if (!document.body.contains(canvas)) {
+      // 重新插回 DOM（最簡單是重新載入頁面，不過我們也可以重建）
+      location.reload();
+      return;
+    }
+    fitCanvasToElement();
+    progressEl.textContent = '已刮開：0%';
+    canvas.style.opacity = '1';
+  }
+
+  // 事件註冊（支援觸控與滑鼠）
+  function addListeners() {
+    // Pointer events（支援大部份現代瀏覽器）
+    canvas.addEventListener('pointerdown', startDraw);
+    window.addEventListener('pointermove', moveDraw);
+    window.addEventListener('pointerup', endDraw);
+    // 防止滑動滾動干擾
+    canvas.addEventListener('touchstart', startDraw, {passive:false});
+    canvas.addEventListener('touchmove', moveDraw, {passive:false});
+    canvas.addEventListener('touchend', endDraw);
+    // 按鈕
+    revealBtn.addEventListener('click', () => {
+      if (!revealed) {
+        revealed = true;
+        onRevealed();
+      }
+    });
+    resetBtn.addEventListener('click', reset);
+    // 窗口調整時調整畫布
+    window.addEventListener('resize', ()=> {
+      // 為了簡單，我們重繪遮罩（會重置被刮部分）
+      fitCanvasToElement();
+      revealed = false;
+      progressEl.textContent = '已刮開：0%';
+    });
+  }
+
+  // 初始化
+  fitCanvasToElement();
+  addListeners();
+  // 為了安全，先把 globalCompositeOperation 設回 destination-out（擦除）
+  ctx.globalCompositeOperation = 'destination-out';
+})();
+</script>
+</body>
+</html>
